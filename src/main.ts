@@ -49,7 +49,7 @@ interface InvokeHooks {
 const exec = promisify(execCallback)
 const THEME_NAMES = ['dark', 'white', 'gray', 'mono', 'monokai'] as const
 type ThemeName = (typeof THEME_NAMES)[number]
-let currentTheme: ThemeName = 'dark'
+let currentTheme: ThemeName = 'gray'
 let runtimeAutoApprove = false
 
 const DEEPDIVER_ASCII = `
@@ -308,11 +308,11 @@ function parseArgs(argv: string[]): CliArgs {
 }
 
 function resolveToolModeFromEnv(): ToolMode {
-  const value = (process.env.DEEPDIVER_TOOL_MODE || 'auto').trim().toLowerCase()
+  const value = (process.env.DEEPDIVER_TOOL_MODE || 'full').trim().toLowerCase()
   if (value === 'full' || value === 'minimal' || value === 'auto') {
     return value
   }
-  return 'auto'
+  return 'full'
 }
 
 function resolveUiMode(): UiMode {
@@ -537,7 +537,8 @@ function printHelp(): void {
   console.log('')
   console.log('Env:')
   console.log('  DEEPDIVER_UI=readline|opentui            UI mode (default: opentui)')
-  console.log('  DEEPDIVER_TOOL_MODE=auto|full|minimal   Control tool attachment mode')
+  console.log('  DEEPDIVER_TOOL_MODE=auto|full|minimal   Control tool attachment mode (default: full)')
+  console.log('  DEEPDIVER_VENDED_TOOLS=all|safe|none    Built-in Strands tools (default: all)')
   console.log('  DEEPDIVER_LATENCY_LOG=1                 Print per-request latency')
   console.log('  DEEPDIVER_THEME=dark|white|gray|mono|monokai')
   console.log('  DEEPDIVER_AUTO_APPROVE=1                Auto-approve all tool calls')
@@ -582,6 +583,10 @@ function printModel(info: AgentRuntimeInfo): void {
   if (info.model.region) {
     console.log(`  region: ${info.model.region}`)
   }
+  console.log(`  vendedToolsMode: ${info.vendedTools.mode}`)
+  console.log(
+    `  vendedToolsEnabled: ${info.vendedTools.enabled.length > 0 ? info.vendedTools.enabled.join(', ') : '(none)'}`,
+  )
 }
 
 function formatError(error: unknown): string {
@@ -769,6 +774,7 @@ async function handleSlashCommand(
 
   if (trimmed === '/clear') {
     clearScreen()
+    printWelcomeMessage()
     return true
   }
 
@@ -1589,7 +1595,7 @@ async function runOpenTuiSession(
   const modelId = runtime.info.model.modelId || 'unknown'
   let processing = false
   interface HistoryEntry {
-    kind: 'you' | 'assistant' | 'system' | 'banner'
+    kind: 'you' | 'assistant' | 'system' | 'banner' | 'welcome'
     body: string
     elapsedMs?: number
   }
@@ -1681,6 +1687,10 @@ async function runOpenTuiSession(
 
   const history: HistoryEntry[] = [
     { kind: 'banner', body: DEEPDIVER_ASCII.trimEnd() },
+    {
+      kind: 'welcome',
+      body: `... Ready to Innovation! What would you like to create?\nWorking directory: ${process.cwd()}\nTheme: ${currentTheme}`,
+    },
   ]
   const MAX_HISTORY_ENTRIES = 60
   const MAX_VISIBLE_HISTORY_ENTRIES = 12
@@ -1774,6 +1784,23 @@ async function runOpenTuiSession(
         marginTop: 1,
       })
       addText(outer, entry.body, { fg: activeTheme.accent })
+      historyScroll.add(outer)
+      return
+    }
+
+    if (entry.kind === 'welcome') {
+      const outer = new opentui.BoxRenderable(renderer, {
+        width: '100%',
+        marginTop: 1,
+        flexDirection: 'column',
+      })
+      const lines = entry.body.split('\n')
+      if (lines.length > 0) {
+        addText(outer, lines[0], { fg: activeTheme.accent })
+      }
+      for (let i = 1; i < lines.length; i++) {
+        addText(outer, lines[i], { fg: activeTheme.muted })
+      }
       historyScroll.add(outer)
       return
     }
@@ -1998,6 +2025,10 @@ async function runOpenTuiSession(
       if (line.startsWith('/clear')) {
         history.length = 0
         history.push({ kind: 'banner', body: DEEPDIVER_ASCII.trimEnd() })
+        history.push({
+          kind: 'welcome',
+          body: `... Ready to Innovation! What would you like to create?\nWorking directory: ${process.cwd()}\nTheme: ${currentTheme}`,
+        })
         scheduleRenderHistory(true)
         completionView.visible = false
         return
@@ -2118,6 +2149,14 @@ async function runOpenTuiSession(
   })
 }
 
+function printWelcomeMessage(): void {
+  console.log(DEEPDIVER_ASCII)
+  console.log('... Ready to Innovation! What would you like to create?')
+  console.log(`  Working directory: ${process.cwd()}`)
+  console.log(`  Theme: ${currentTheme}`)
+  console.log('')
+}
+
 async function runReadlineSession(
   runtime: AgentRuntime,
   args: CliArgs,
@@ -2126,7 +2165,7 @@ async function runReadlineSession(
 ): Promise<void> {
   const rl = readline.createInterface({ input, output })
 
-  console.log(DEEPDIVER_ASCII)
+  printWelcomeMessage()
   console.log('Deepdiver TS CLI (Phase 2.5). Type /help for commands.')
 
   try {
