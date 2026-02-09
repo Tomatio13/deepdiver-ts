@@ -152,16 +152,24 @@ node dist/main.js subagents list
 ## 🔧 Runtime options (env)
 
 - `DEEPDIVER_UI=opentui|readline` (デフォルト: opentui)
-- `DEEPDIVER_TOOL_MODE=auto|full|minimal`
+- `DEEPDIVER_TOOL_MODE=auto|full|minimal` (default: `full`)
+- `DEEPDIVER_VENDED_TOOLS=all|safe|none` (default: `all`)
 - `DEEPDIVER_AUTO_APPROVE=1` (ツール承認を自動化)
 - `DEEPDIVER_LATENCY_LOG=1`
 - `DEEPDIVER_THEME=dark|white|gray|mono|monokai`
 - `DEEPDIVER_BASH_TIMEOUT_MS=120000`
 
+## 🧰 Strands Community Tools について
+
+- `https://github.com/strands-agents/tools` は公式ドキュメント上 **Python-only package**（`strands-agents-tools`）です。
+- TypeScript CLI では直接同梱されないため、利用する場合は MCP サーバーとして接続してください（`~/.deepdiver/<agent>/mcp.json`）。
+- TypeScript 側の標準同梱は vended tools（`bash`, `file_editor`, `http_request`, `notebook`）です。
+
 ## 📁 Data locations
 
 - Agent profile: `~/.deepdiver/<agent>/`
-- Agent instructions: `~/.deepdiver/<agent>/AGENT.md`
+- Agent instructions (TypeScript): `~/.deepdiver/<agent>/AGENT-TS.md`
+- Agent instructions (legacy fallback): `~/.deepdiver/<agent>/AGENT.md`
 - MCP config: `~/.deepdiver/<agent>/mcp.json`
 - Skills (user): `~/.deepdiver/<agent>/skills/`
 - Skills (project): `<repo>/.deepdiver/skills/`

@@ -7,6 +7,23 @@ import { listSkills, type SkillMetadata } from './skills.js'
 import { listSubagents, type SubagentMetadata } from './subagents.js'
 
 const FALLBACK_BASE_INSTRUCTIONS = 'You are Codex, a coding agent based on GPT-5.\n'
+const TS_AGENT_FILE_NAME = 'AGENT-TS.md'
+const LEGACY_AGENT_FILE_NAME = 'AGENT.md'
+const AGENT_LOOP_POLICY_PROMPT = `
+## Agent Loop Policy
+
+- Use the Strands agent loop model: reason, call tools, ingest tool results, and continue iterating until the task is actually complete.
+- Do not stop after a single tool call unless completion criteria are met or user confirmation is required.
+- If any instruction conflicts with this loop policy (for example, "call one tool and wait"), prioritize this loop policy.
+`.trim()
+const RESPONSE_DEPTH_POLICY_PROMPT = `
+## Response Depth Policy
+
+- Be concise by default, but do not enforce a fixed line limit.
+- Match answer depth to the user's request and task complexity.
+- For debugging, implementation, or root-cause analysis tasks, provide concrete details, not minimal one-liners.
+- If any prior instruction forces overly short replies, prioritize this policy.
+`.trim()
 
 let cachedBaseInstructions: string | null = null
 
@@ -26,15 +43,35 @@ async function loadBaseInstructions(): Promise<string> {
 
   const projectRoot = findProjectRoot()
   if (projectRoot) {
-    const defaultPromptPath = path.join(projectRoot, 'deepdiver', 'default_agent_prompt.md')
-    if (await pathExists(defaultPromptPath)) {
-      cachedBaseInstructions = await fs.readFile(defaultPromptPath, 'utf-8')
-      return cachedBaseInstructions
+    const candidates = [
+      path.join(projectRoot, 'default_agent_prompt.md'),
+      path.join(projectRoot, 'deepdiver', 'default_agent_prompt.md'),
+    ]
+    for (const defaultPromptPath of candidates) {
+      if (await pathExists(defaultPromptPath)) {
+        cachedBaseInstructions = await fs.readFile(defaultPromptPath, 'utf-8')
+        return cachedBaseInstructions
+      }
     }
   }
 
   cachedBaseInstructions = FALLBACK_BASE_INSTRUCTIONS
   return cachedBaseInstructions
+}
+
+async function resolveAgentInstructionPath(agentId: string): Promise<string> {
+  const dir = agentDir(agentId)
+  const tsAgentPath = path.join(dir, TS_AGENT_FILE_NAME)
+  if (await pathExists(tsAgentPath)) {
+    return tsAgentPath
+  }
+
+  const legacyAgentPath = path.join(dir, LEGACY_AGENT_FILE_NAME)
+  if (await pathExists(legacyAgentPath)) {
+    return legacyAgentPath
+  }
+
+  return tsAgentPath
 }
 
 function baseCliPrompt(agentId: string): string {
@@ -47,6 +84,37 @@ function baseCliPrompt(agentId: string): string {
 - Persistent memory directory: \`${memoriesDir(agentId)}\`
 - If working directory is not \`${workingDir}\`, create it and use it.
 - If working directory is \`${workingDir}\`, use it.
+`
+}
+
+function runtimeToolsPrompt(): string {
+  const available = ['bash', 'file_editor', 'http_request', 'notebook'] as const
+  const mode = (process.env.DEEPDIVER_VENDED_TOOLS || 'all').trim().toLowerCase()
+
+  let enabled: string[] = [...available]
+  if (mode === 'none' || mode === 'off' || mode === 'false' || mode === '0') {
+    enabled = []
+  } else if (mode === 'safe') {
+    enabled = ['file_editor', 'http_request', 'notebook']
+  } else if (mode && !['all', 'on', 'true', '1'].includes(mode)) {
+    const custom = mode
+      .split(',')
+      .map((v) => v.trim().toLowerCase())
+      .map((v) => {
+        if (v === 'fileeditor') return 'file_editor'
+        if (v === 'httprequest') return 'http_request'
+        return v
+      })
+      .filter((v) => available.includes(v as (typeof available)[number]))
+    enabled = [...new Set(custom)]
+  }
+
+  const enabledText = enabled.length > 0 ? enabled.join(', ') : '(none)'
+  return `### Runtime Tools
+
+- Built-in TypeScript tools (enabled): \`${enabledText}\`
+- Python community package \`strands-agents-tools\` is not bundled directly in TypeScript runtime.
+- If you need tools from https://github.com/strands-agents/tools, connect them via MCP server and \`mcp.json\`.
 `
 }
 
@@ -256,7 +324,7 @@ export async function ensureAgentFiles(agentId: string): Promise<void> {
   await fs.mkdir(dir, { recursive: true })
   await fs.mkdir(memoriesDir(agentId), { recursive: true })
 
-  const agentMdPath = path.join(dir, 'AGENT.md')
+  const agentMdPath = path.join(dir, TS_AGENT_FILE_NAME)
   const baseInstructions = await loadBaseInstructions()
   try {
     await fs.access(agentMdPath)
@@ -273,11 +341,11 @@ export async function buildSystemPrompt(agentId: string): Promise<string> {
   await ensureAgentFiles(agentId)
 
   const baseInstructions = (await loadBaseInstructions()).trim()
-  const agentMdPath = path.join(agentDir(agentId), 'AGENT.md')
+  const agentMdPath = await resolveAgentInstructionPath(agentId)
   const agentMd = (await fs.readFile(agentMdPath, 'utf-8')).trim()
 
   const [skills, subagents] = await Promise.all([listSkills(agentId), listSubagents()])
-  const sections: string[] = [baseCliPrompt(agentId)]
+  const sections: string[] = [baseCliPrompt(agentId), runtimeToolsPrompt()]
 
   if (baseInstructions.length > 0) {
     sections.push(`<base_instructions>\n${baseInstructions}\n</base_instructions>`)
@@ -296,6 +364,8 @@ export async function buildSystemPrompt(agentId: string): Promise<string> {
   if (agentMd.length > 0 && agentMd !== baseInstructions) {
     sections.push(`<agent_memory>\n${agentMd}\n</agent_memory>`)
   }
+  sections.push(RESPONSE_DEPTH_POLICY_PROMPT)
+  sections.push(AGENT_LOOP_POLICY_PROMPT)
 
   return sections.join('\n\n')
 }
